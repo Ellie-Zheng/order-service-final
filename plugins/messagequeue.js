@@ -46,20 +46,40 @@ async function publishToRabbitMQ(body) {
 }
 
 module.exports = fp(async function (fastify) {
-  fastify.decorate('sendMessage', async function (body) {
-    if (process.env.ORDER_QUEUE_USERNAME && process.env.ORDER_QUEUE_PASSWORD) {
+  fastify.decorate('sendMessage', async function (body, messageId) {
+
+    // Use Azure Service Bus when its connection string is configured.
+    const connectionString = process.env.AZURE_SERVICEBUS_CONNECTION_STRING
+
+    // Retain RabbitMQ support from the original starter code.
+    if (!connectionString && process.env.ORDER_QUEUE_USERNAME && process.env.ORDER_QUEUE_PASSWORD) {
       return publishToRabbitMQ(body)
     }
-    if (process.env.USE_WORKLOAD_IDENTITY_AUTH !== 'true') {
+
+    if (!connectionString && process.env.USE_WORKLOAD_IDENTITY_AUTH !== 'true') {
       throw new Error('Order queue credentials are missing')
     }
+
     const { ServiceBusClient } = require('@azure/service-bus')
     const { DefaultAzureCredential } = require('@azure/identity')
-    const host = process.env.ORDER_QUEUE_HOSTNAME || process.env.AZURE_SERVICEBUS_FULLYQUALIFIEDNAMESPACE
-    const client = new ServiceBusClient(host, new DefaultAzureCredential())
+
+    const host = process.env.ORDER_QUEUE_HOSTNAME ||
+      process.env.AZURE_SERVICEBUS_FULLYQUALIFIEDNAMESPACE
+
+    // Support connection string authentication and Azure workload identity.
+    const client = connectionString
+      ? new ServiceBusClient(connectionString)
+      : new ServiceBusClient(host, new DefaultAzureCredential())
+
     try {
       const sender = client.createSender(process.env.ORDER_QUEUE_NAME)
-      await sender.sendMessages({ body: body.toString() })
+
+      // Send JSON as a Buffer for compatibility with the Go Makeline Service.
+      await sender.sendMessages({
+        body: body,
+        contentType: 'application/json',
+        messageId: messageId
+      })
     } finally {
       await client.close()
     }

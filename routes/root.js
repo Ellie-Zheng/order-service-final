@@ -1,15 +1,28 @@
 'use strict'
 
+// Generate a unique identifier for each new order.
+const { randomUUID } = require('node:crypto')
+
 module.exports = async function (fastify, opts) {
   fastify.post('/', async function (request, reply) {
-    const msg = request.body
+    // Assign a unique order ID before publishing the message.
+    const orderId = randomUUID().replace(/-/g, '')
+    const msg = {
+      ...request.body,
+      orderId: orderId
+    }
     try {
-      await fastify.sendMessage(Buffer.from(JSON.stringify(msg)))
+      // Use the same identifier for the order and Service Bus message.
+      await fastify.sendMessage(
+        Buffer.from(JSON.stringify(msg)),
+        orderId
+      )
     } catch (err) {
       request.log.error({ err }, 'Order queue delivery failed')
       return reply.code(503).send({ error: 'Order queue did not confirm delivery' })
     }
-    return reply.code(201).send()
+    // Return the order ID after the broker confirms delivery.
+    return reply.code(201).send({ orderId: orderId })
   })
 
   fastify.get('/health', async function (request, reply) {
